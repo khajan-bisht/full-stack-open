@@ -5,12 +5,21 @@ const supertest = require('supertest')
 const app = require('../app')
 const helper = require('./test_helper')
 const Blog = require('../models/blog')
+const User = require('../models/user')
 
 const api = supertest(app)
 
+let token
+
 beforeEach(async () => {
   await Blog.deleteMany({})
-  await Blog.insertMany(helper.initialBlogs)
+  await User.deleteMany({})
+
+  const user = await helper.loggedUser()
+  await Blog.insertMany(helper.initialBlogs.map(blog => ({ ...blog, user: user._id })))
+
+  const login = await api.post('/api/login').send(helper.userCreds)
+  token = login.body.token
 })
 
 describe('When blogs are initally saved to test db', () => {
@@ -49,6 +58,7 @@ describe('Adding new blog post', () => {
     }
 
     await api.post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(newBlog)
       .expect(201)
       .expect('Content-Type', /application\/json/)
@@ -68,6 +78,7 @@ describe('Adding new blog post', () => {
     }
 
     const response = await api.post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(blogWithoutLike)
       .expect(201)
       .expect('Content-Type', /application\/json/)
@@ -87,6 +98,7 @@ describe('Adding new blog post', () => {
     }
 
     await api.post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(blogWithoutTitle)
       .expect(400)
       .expect('Content-Type', /application\/json/)
@@ -103,9 +115,26 @@ describe('Adding new blog post', () => {
     }
 
     await api.post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(blogWithoutUrl)
       .expect(400)
       .expect('Content-Type', /application\/json/)
+
+    const blogAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('test adding new blog fails if no token provided', async () => {
+    const blogWithoutToken = {
+      title: 'blog without token',
+      author: 'no token',
+      url: 'https://test.com/',
+      likes: 1
+    }
+
+    await api.post('/api/blogs')
+      .send(blogWithoutToken)
+      .expect(401)
 
     const blogAtEnd = await helper.blogsInDb()
     assert.strictEqual(blogAtEnd.length, helper.initialBlogs.length)
@@ -118,7 +147,10 @@ describe('Deleting new blog post', () => {
     const blogAtStart = await helper.blogsInDb()
     const blogToDelete = blogAtStart[0]
 
-    await api.delete(`/api/blogs/${blogToDelete.id}`).expect(204)
+    await api
+      .delete(`/api/blogs/${blogToDelete.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(204)
 
     const blogAtEnd = await helper.blogsInDb()
 
